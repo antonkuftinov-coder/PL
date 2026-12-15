@@ -1,255 +1,272 @@
-#include "SVGElement.hpp"
-#include "Gradient.hpp"
-#include "Shapes.hpp"
-#include "Group.hpp"
-#include "Builder.hpp"
+#include "wav.h"
 
 #include <iostream>
+#include <iomanip>
 #include <string>
-#include <limits>
-#include <sstream>
+#include <vector>
+#include <cstdint>
+#include <cstddef>
+#include <exception>
 
-// Валидация цветовых форматов (HEX, rgb(), имена, url(#id))
-bool isValidColor(const std::string& color) {
-    if (color == "none" || color == "black" || color == "white" || 
-        color == "red" || color == "green" || color == "blue" || color == "yellow") return true;
-    if (color.length() == 4 && color[0] == '#') return true;
-    if (color.length() == 7 && color[0] == '#') return true;
-    if (color.rfind("rgb(", 0) == 0 && color.back() == ')') return true;
-    if (color.rfind("url(#", 0) == 0 && color.back() == ')') return true;
-    return false;
-}
+struct Params {
+    double      freq        = 440.0;
+    double      seconds     = 3.0;
+    double      amp         = 0.5;
+    double      volume      = 2.0;
+    double      fade_in_ms  = 500.0;
+    double      fade_out_ms = 500.0;
+    uint32_t    rate        = 44100;
+    std::string in_path     = "";
+    std::string out_path    = "output.wav";
+};
 
-int readInt(const std::string& prompt) {
-    while (true) {
-        std::cout << prompt;
-        int val;
-        if (std::cin >> val) return val;
-        std::cin.clear();
-        std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-        std::cout << "[Error] Invalid integer. Try again.\n";
+static std::string trim(const std::string& s) {
+    std::size_t b = 0;
+    std::size_t e = s.size();
+    while (b < e && (s[b] == ' ' || s[b] == '\t' || s[b] == '\r')) {
+        ++b;
     }
-}
-
-double readDouble(const std::string& prompt) {
-    while (true) {
-        std::cout << prompt;
-        double val;
-        if (std::cin >> val) return val;
-        std::cin.clear();
-        std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-        std::cout << "[Error] Invalid number. Try again.\n";
+    while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\r')) {
+        --e;
     }
+    return s.substr(b, e - b);
 }
 
-std::string readString(const std::string& prompt) {
-    std::cout << prompt;
-    std::string val;
-    std::cin >> val;
-    return val;
-}
-
-std::string readColor(const std::string& prompt) {
-    while (true) {
-        std::cout << prompt;
-        std::string val;
-        std::cin >> val;
-        if (isValidColor(val)) return val;
-        std::cout << "[Error] Invalid color format. Use #RRGGBB, #RGB, named, rgb(), or url(#id).\n";
-    }
-}
-
-void drawRectMenu() {
-    std::cout << "--- Rectangle with affine transformations ---\n";
-    int w = readInt("Canvas width: ");
-    int h = readInt("Canvas height: ");
-    int cx = readInt("Center cx: ");
-    int cy = readInt("Center cy: ");
-    int rw = readInt("Rect width: ");
-    int rh = readInt("Rect height: ");
-    double angle = readDouble("Rotation angle (deg): ");
-    std::string fill = readColor("Fill color: ");
-    std::string stroke = readColor("Stroke color: ");
-
-    if (rw <= 0 || rh <= 0) throw std::invalid_argument("Width and height must be positive");
-
-    double x = cx - rw / 2.0;
-    double y = cy - rh / 2.0;
-
-    auto rect = std::make_unique<Rect>(x, y, rw, rh);
-    rect->setFill(fill);
-    rect->setStroke(stroke);
-    rect->setStrokeWidth(2.0);
-
-    std::ostringstream trans;
-    trans << "rotate(" << angle << ", " << cx << ", " << cy << ")";
-    rect->setTransform(trans.str());
-
-    SVGDocumentBuilder builder;
-    builder.setCanvas(w, h, "0 0 " + std::to_string(w) + " " + std::to_string(h));
-    builder.addElement(std::move(rect));
-
-    std::string filename = readString("Output filename: ");
-    builder.build(filename);
-    std::cout << "[Info] Saved to " << filename << "\n";
-}
-
-void drawGroupMenu() {
-    std::cout << "--- Hierarchical Group ---\n";
-    int w = readInt("Canvas width: ");
-    int h = readInt("Canvas height: ");
-    int levels = readInt("Number of nesting levels (>= 2): ");
-    if (levels < 2) levels = 2;
-
-    SVGDocumentBuilder builder;
-    builder.setCanvas(w, h, "0 0 " + std::to_string(w) + " " + std::to_string(h));
-
-    auto root = std::make_unique<Group>();
-    root->setTransform("translate(100, 100)");
-
-    Group* current = root.get();
-    for (int i = 0; i < levels; ++i) {
-        auto circle = std::make_unique<Circle>(w / 2.0, h / 2.0, 50.0 - i * 10);
-        circle->setFill("none");
-        circle->setStroke("red");
-        circle->setStrokeWidth(3.0);
-        current->add(std::move(circle));
-
-        if (i < levels - 1) {
-            auto nextGroupPtr = std::make_unique<Group>();
-            std::ostringstream trans;
-            trans << "translate(20, 20) rotate(10)";
-            nextGroupPtr->setTransform(trans.str());
-            Group* rawNext = nextGroupPtr.get();
-            current->add(std::move(nextGroupPtr));
-            current = rawNext;
+// Allow comma as decimal separator: 0,5 -> 0.5
+static std::string fix_comma(std::string s) {
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == ',') {
+            s[i] = '.';
         }
     }
-    builder.addElement(std::move(root));
-
-    std::string filename = readString("Output filename: ");
-    builder.build(filename);
-    std::cout << "[Info] Saved to " << filename << "\n";
+    return s;
 }
 
-void drawPathMenu() {
-    std::cout << "--- Bezier Path ---\n";
-    int w = readInt("Canvas width: ");
-    int h = readInt("Canvas height: ");
-    int x0 = readInt("Start x0: ");
-    int y0 = readInt("Start y0: ");
-    int x1 = readInt("Control x1: ");
-    int y1 = readInt("Control y1: ");
-    int x2 = readInt("Control x2: ");
-    int y2 = readInt("Control y2: ");
-    int x3 = readInt("End x3: ");
-    int y3 = readInt("End y3: ");
-    std::string fill = readColor("Fill color: ");
-    std::string stroke = readColor("Stroke color: ");
-
-    auto path = std::make_unique<Path>();
-    path->moveTo(x0, y0).cubicTo(x1, y1, x2, y2, x3, y3).closePath();
-    path->setFill(fill);
-    path->setStroke(stroke);
-    path->setStrokeWidth(2.0);
-
-    SVGDocumentBuilder builder;
-    builder.setCanvas(w, h, "0 0 " + std::to_string(w) + " " + std::to_string(h));
-    builder.addElement(std::move(path));
-
-    std::string filename = readString("Output filename: ");
-    builder.build(filename);
-    std::cout << "[Info] Saved to " << filename << "\n";
+// All ask_* return false on end of input (Ctrl+Z / Ctrl+D)
+static bool ask_double(const std::string& prompt, double& value, double lo, double hi) {
+    while (true) {
+        std::cout << prompt << " [" << value << "] (" << lo << " .. " << hi << "): ";
+        std::string line;
+        if (!std::getline(std::cin, line)) {
+            return false;
+        }
+        line = fix_comma(trim(line));
+        if (line.empty()) {
+            return true;                       // keep default
+        }
+        try {
+            std::size_t pos = 0;
+            double v = std::stod(line, &pos);
+            if (pos != line.size()) {
+                std::cout << "  Unexpected characters, try again.\n";
+                continue;
+            }
+            if (v < lo || v > hi) {
+                std::cout << "  Out of range, try again.\n";
+                continue;
+            }
+            value = v;
+            return true;
+        } catch (const std::exception& e) {
+            std::cout << "  Not a number, try again.\n";
+        }
+    }
 }
 
-void drawVariant1Menu() {
-    std::cout << "--- Variant 1: Multi-layer Linear Gradient & Bezier ---\n";
-    int w = readInt("Canvas width: ");
-    int h = readInt("Canvas height: ");
-    std::string gradId = readString("Gradient ID: ");
+static bool ask_uint(const std::string& prompt, uint32_t& value, uint32_t lo, uint32_t hi) {
+    while (true) {
+        std::cout << prompt << " [" << value << "] (" << lo << " .. " << hi << "): ";
+        std::string line;
+        if (!std::getline(std::cin, line)) {
+            return false;
+        }
+        line = trim(line);
+        if (line.empty()) {
+            return true;
+        }
+        try {
+            std::size_t pos = 0;
+            unsigned long v = std::stoul(line, &pos);
+            if (pos != line.size()) {
+                std::cout << "  Unexpected characters, try again.\n";
+                continue;
+            }
+            if (v < lo || v > hi) {
+                std::cout << "  Out of range, try again.\n";
+                continue;
+            }
+            value = static_cast<uint32_t>(v);
+            return true;
+        } catch (const std::exception& e) {
+            std::cout << "  Not a number, try again.\n";
+        }
+    }
+}
 
-    int dir = readInt("Direction (1 - horizontal, 2 - vertical, 3 - diagonal): ");
-    std::string x1 = "0%", y1 = "0%", x2 = "100%", y2 = "0%";
-    if (dir == 1) { x2 = "100%"; y2 = "0%"; }
-    else if (dir == 2) { x2 = "0%"; y2 = "100%"; }
-    else { x2 = "100%"; y2 = "100%"; }
+static bool ask_path(const std::string& prompt, std::string& value) {
+    while (true) {
+        std::cout << prompt << " [" << value << "]: ";
+        std::string line;
+        if (!std::getline(std::cin, line)) {
+            return false;
+        }
+        line = trim(line);
+        if (line.empty()) {
+            if (!value.empty()) {
+                return true;
+            }
+            std::cout << "  Path cannot be empty.\n";
+            continue;
+        }
+        value = line;
+        return true;
+    }
+}
 
-    LinearGradient grad(gradId);
-    grad.setCoordinates(x1, y1, x2, y2);
+static bool ask_yes_no(const std::string& prompt, bool& value) {
+    while (true) {
+        std::cout << prompt << " [" << (value ? "y" : "n") << "]: ";
+        std::string line;
+        if (!std::getline(std::cin, line)) {
+            return false;
+        }
+        line = trim(line);
+        if (line.empty()) {
+            return true;
+        }
+        if (line == "y" || line == "Y" || line == "yes") {
+            value = true;
+            return true;
+        }
+        if (line == "n" || line == "N" || line == "no") {
+            value = false;
+            return true;
+        }
+        std::cout << "  Enter y or n.\n";
+    }
+}
 
-    int stopsCount = readInt("Number of stops (min 3): ");
-    if (stopsCount < 3) stopsCount = 3;
-    for (int i = 0; i < stopsCount; ++i) {
-        double offset = readDouble("Offset (0.0 - 1.0): ");
-        std::string color = readColor("Color: ");
-        grad.addStop(offset, color, 1.0);
+static bool run_once() {
+    Params p;
+
+    bool generate = true;
+    if (!ask_yes_no("Generate sine tone (n = read existing WAV)", generate)) {
+        return false;
     }
 
-    double a = readDouble("Matrix a: ");
-    double b = readDouble("Matrix b: ");
-    double c = readDouble("Matrix c: ");
-    double d = readDouble("Matrix d: ");
-    double e = readDouble("Matrix e: ");
-    double f = readDouble("Matrix f: ");
+    if (generate) {
+        if (!ask_uint("Sample rate, Hz", p.rate, 1000, 192000)) {
+            return false;
+        }
+        if (!ask_double("Frequency, Hz", p.freq, 0.1, p.rate / 2.0)) {
+            return false;
+        }
+        if (!ask_double("Duration, s", p.seconds, 0.01, 600.0)) {
+            return false;
+        }
+        if (!ask_double("Amplitude (0..1, >1 = clipping)", p.amp, 0.0, 10.0)) {
+            return false;
+        }
+    } else {
+        p.in_path = "input.wav";
+        if (!ask_path("Input WAV file (16-bit mono PCM)", p.in_path)) {
+            return false;
+        }
+    }
 
-    SVGDocumentBuilder builder;
-    builder.setCanvas(w, h, "0 0 " + std::to_string(w) + " " + std::to_string(h));
-    builder.addGradient(grad);
+    if (!ask_double("Volume factor", p.volume, 0.0, 100.0)) {
+        return false;
+    }
+    if (!ask_double("Fade in, ms", p.fade_in_ms, 0.0, 600000.0)) {
+        return false;
+    }
+    if (!ask_double("Fade out, ms", p.fade_out_ms, 0.0, 600000.0)) {
+        return false;
+    }
+    if (!ask_path("Output WAV file", p.out_path)) {
+        return false;
+    }
 
-    auto group = std::make_unique<Group>();
-    std::ostringstream trans;
-    trans << "matrix(" << a << ", " << b << ", " << c << ", " << d << ", " << e << ", " << f << ")";
-    group->setTransform(trans.str());
+    std::vector<int16_t> data;
+    uint32_t rate = p.rate;
 
-    auto path1 = std::make_unique<Path>();
-    path1->moveTo(100, 100).cubicTo(150, 50, 250, 50, 300, 100).cubicTo(350, 150, 250, 250, 100, 100).closePath();
-    path1->setFill("url(#" + gradId + ")");
-    path1->setStroke("#1E293B");
-    path1->setStrokeWidth(2.5);
-    group->add(std::move(path1));
+    if (generate) {
+        data = make_sine(p.freq, p.seconds, p.amp, rate);
+        if (!write_wav("input.wav", data, rate)) {
+            return true;                       // keep dialog alive
+        }
+    } else {
+        if (!read_wav(p.in_path, data, rate)) {
+            return true;
+        }
+    }
+    if (data.empty()) {
+        std::cerr << "Error: no samples to process\n";
+        return true;
+    }
 
-    auto path2 = std::make_unique<Path>();
-    path2->moveTo(150, 150).quadTo(200, 80, 250, 150).quadTo(200, 220, 150, 150).closePath();
-    path2->setFill("url(#" + gradId + ")");
-    path2->setStroke("#334155");
-    path2->setStrokeWidth(1.5);
-    path2->setOpacity(0.85);
-    group->add(std::move(path2));
+    std::vector<int16_t> loud = data;
+    change_volume(loud, p.volume);
+    std::size_t clipped = count_clipped(loud);
+    write_wav("volume.wav", loud, rate);
 
-    auto path3 = std::make_unique<Path>();
-    path3->moveTo(400, 200).cubicTo(450, 100, 550, 100, 600, 200).cubicTo(550, 300, 450, 300, 400, 200).closePath();
-    path3->setFill("url(#" + gradId + ")");
-    path3->setStroke("#1E293B");
-    path3->setStrokeWidth(2.0);
-    group->add(std::move(path3));
+    std::size_t in_samples  = static_cast<std::size_t>(rate * (p.fade_in_ms  / 1000.0));
+    std::size_t out_samples = static_cast<std::size_t>(rate * (p.fade_out_ms / 1000.0));
+    std::size_t limit = loud.size() / 2;
+    std::size_t applied_in  = (in_samples  > limit) ? limit : in_samples;
+    std::size_t applied_out = (out_samples > limit) ? limit : out_samples;
 
-    builder.addElement(std::move(group));
+    std::vector<int16_t> faded = loud;
+    apply_fade(faded, in_samples, out_samples);
+    if (!write_wav(p.out_path, faded, rate)) {
+        return true;
+    }
 
-    std::string filename = readString("Output filename: ");
-    builder.build(filename);
-    std::cout << "[Info] Saved to " << filename << "\n";
+    std::cout << "\n--- Result ---\n";
+    std::cout << "Source        : ";
+    if (generate) {
+        std::cout << "sine " << p.freq << " Hz, " << p.seconds
+                  << " s, amp " << p.amp << "\n";
+    } else {
+        std::cout << p.in_path << "\n";
+    }
+    std::cout << "Sample rate   : " << rate << " Hz\n";
+    std::cout << "Samples       : " << data.size() << "\n";
+    std::cout << "Duration      : "
+              << static_cast<double>(data.size()) / rate << " s\n";
+    std::cout << "Volume factor : " << p.volume << "\n";
+    std::cout << "Clipped peaks : " << clipped << "\n";
+    std::cout << "Fade in       : " << p.fade_in_ms << " ms -> "
+              << applied_in << " samples\n";
+    std::cout << "Fade out      : " << p.fade_out_ms << " ms -> "
+              << applied_out << " samples\n";
+    if (applied_in != in_samples || applied_out != out_samples) {
+        std::cout << "Note          : fade zones trimmed to N/2 (no overlap)\n";
+    }
+    std::cout << "Files         : ";
+    if (generate) {
+        std::cout << "input.wav, ";
+    }
+    std::cout << "volume.wav, " << p.out_path << "\n\n";
+    return true;
 }
 
 int main() {
-    std::cout << "=== SVG Vector Graphics Generator (C++17) ===\n";
-    while (true) {
-        std::cout << "\n1. Transformed Rectangle (Rect)\n";
-        std::cout << "2. Hierarchical Group (Composite)\n";
-        std::cout << "3. Bezier Path (Path)\n";
-        std::cout << "4. Variant 1: Multi-layer Linear Gradient & Bezier\n";
-        std::cout << "0. Exit\n";
+    std::cout << std::fixed << std::setprecision(2);
 
-        int choice = readInt("Choose menu item: ");
-        if (choice == 0) break;
-        try {
-            if (choice == 1) drawRectMenu();
-            else if (choice == 2) drawGroupMenu();
-            else if (choice == 3) drawPathMenu();
-            else if (choice == 4) drawVariant1Menu();
-            else std::cout << "[Error] Unknown menu item.\n";
-        } catch (const std::exception& e) {
-            std::cout << "[Error] " << e.what() << "\n";
+    while (true) {
+        if (!run_once()) {
+            break;
         }
+        bool again = false;
+        if (!ask_yes_no("Run again", again)) {
+            break;
+        }
+        if (!again) {
+            break;
+        }
+        std::cout << "\n";
     }
+
     return 0;
 }
