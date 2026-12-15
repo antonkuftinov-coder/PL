@@ -1,295 +1,255 @@
-#include "Color.hpp"
-#include "Image.hpp"
-#include "Canvas.hpp"
-#include "Point.hpp"
+#include "SVGElement.hpp"
+#include "Gradient.hpp"
 #include "Shapes.hpp"
-#include "FloodFill.hpp"
-#include "Exporter.hpp"
-#include "Variant1.hpp"
+#include "Group.hpp"
+#include "Builder.hpp"
+
 #include <iostream>
 #include <string>
-#include <vector>
-#include <memory>
 #include <limits>
-#include <stdexcept>
+#include <sstream>
 
-// ---------- input helpers ----------
+// Валидация цветовых форматов (HEX, rgb(), имена, url(#id))
+bool isValidColor(const std::string& color) {
+    if (color == "none" || color == "black" || color == "white" || 
+        color == "red" || color == "green" || color == "blue" || color == "yellow") return true;
+    if (color.length() == 4 && color[0] == '#') return true;
+    if (color.length() == 7 && color[0] == '#') return true;
+    if (color.rfind("rgb(", 0) == 0 && color.back() == ')') return true;
+    if (color.rfind("url(#", 0) == 0 && color.back() == ')') return true;
+    return false;
+}
 
-static int read_int(const std::string& prompt) {
-    std::cout << prompt << std::flush;
-    int v;
-    if (!(std::cin >> v)) {
-        if (std::cin.eof())
-            throw std::runtime_error("Unexpected end of input");
+int readInt(const std::string& prompt) {
+    while (true) {
+        std::cout << prompt;
+        int val;
+        if (std::cin >> val) return val;
         std::cin.clear();
         std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-        throw std::invalid_argument("Expected an integer");
+        std::cout << "[Error] Invalid integer. Try again.\n";
     }
-    return v;
 }
 
-static float read_float(const std::string& prompt) {
-    std::cout << prompt << std::flush;
-    float v;
-    if (!(std::cin >> v)) {
-        if (std::cin.eof())
-            throw std::runtime_error("Unexpected end of input");
+double readDouble(const std::string& prompt) {
+    while (true) {
+        std::cout << prompt;
+        double val;
+        if (std::cin >> val) return val;
         std::cin.clear();
         std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-        throw std::invalid_argument("Expected a number");
+        std::cout << "[Error] Invalid number. Try again.\n";
     }
-    return v;
 }
 
-static Color read_color(const std::string& title) {
-    std::cout << title << "\n";
-    int r = read_int("  R (0..255): ");
-    int g = read_int("  G (0..255): ");
-    int b = read_int("  B (0..255): ");
-    if (r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255)
-        throw std::invalid_argument("Color components must be in 0..255");
-    return Color::from_bytes(static_cast<uint8_t>(r),
-                             static_cast<uint8_t>(g),
-                             static_cast<uint8_t>(b));
+std::string readString(const std::string& prompt) {
+    std::cout << prompt;
+    std::string val;
+    std::cin >> val;
+    return val;
 }
 
-static std::string read_filename() {
-    std::cout << "Output filename: " << std::flush;
-    std::string name;
-    if (!(std::cin >> name))
-        throw std::runtime_error("Failed to read filename");
-    return name;
-}
-
-static bool read_is_pgm() {
-    int fmt = read_int("Format (1 - PPM P3, 2 - PGM P2): ");
-    if (fmt != 1 && fmt != 2)
-        throw std::invalid_argument("Format must be 1 or 2");
-    return fmt == 2;
-}
-
-// ---------- menu handlers ----------
-
-static void do_rectangle() {
-    std::cout << "--- Rectangle and Nested Squares ---\n";
-    int w = read_int("Canvas width: ");
-    int h = read_int("Canvas height: ");
-    if (w <= 0 || h <= 0)
-        throw std::invalid_argument("Canvas size must be positive");
-
-    Color bg = read_color("Background color:");
-    Image img(w, h, bg);
-    Canvas canvas(img);
-
-    float cx = read_float("Rectangle center x: ");
-    float cy = read_float("Rectangle center y: ");
-    int rw = read_int("Rectangle width: ");
-    int rh = read_int("Rectangle height: ");
-    Color outline = read_color("Outline color:");
-    Color fill    = read_color("Fill color:");
-    int thickness = read_int("Line thickness: ");
-    int filled    = read_int("Filled? (1 - yes, 0 - no): ");
-
-    // Polymorphic composition of shapes
-    std::vector<std::unique_ptr<IShape>> shapes;
-    shapes.push_back(std::make_unique<Rectangle>(cx, cy, rw, rh, outline, fill,
-                                                 thickness, filled != 0));
-
-    int do_nested = read_int("Add nested squares? (1 - yes, 0 - no): ");
-    if (do_nested != 0) {
-        int size  = read_int("Nested base size: ");
-        int count = read_int("Count: ");
-        int step  = read_int("Step: ");
-        Color c1  = read_color("Start color:");
-        Color c2  = read_color("End color:");
-        shapes.push_back(std::make_unique<NestedSquares>(cx, cy, size, count, step,
-                                                         c1, c2, thickness));
+std::string readColor(const std::string& prompt) {
+    while (true) {
+        std::cout << prompt;
+        std::string val;
+        std::cin >> val;
+        if (isValidColor(val)) return val;
+        std::cout << "[Error] Invalid color format. Use #RRGGBB, #RGB, named, rgb(), or url(#id).\n";
     }
-
-    for (const auto& s : shapes) s->draw(canvas);
-    std::cout << "[Success] Objects composed and drawn.\n";
-
-    bool pgm = read_is_pgm();
-    std::string name = read_filename();
-    export_image(img, name, pgm);
-    std::cout << "[Info] Saved to " << name << " (" << w << "x" << h << ")\n";
 }
 
-static void do_line() {
-    std::cout << "--- Line: Wu / Thick Bresenham ---\n";
-    int w = read_int("Canvas width: ");
-    int h = read_int("Canvas height: ");
-    if (w <= 0 || h <= 0)
-        throw std::invalid_argument("Canvas size must be positive");
+void drawRectMenu() {
+    std::cout << "--- Rectangle with affine transformations ---\n";
+    int w = readInt("Canvas width: ");
+    int h = readInt("Canvas height: ");
+    int cx = readInt("Center cx: ");
+    int cy = readInt("Center cy: ");
+    int rw = readInt("Rect width: ");
+    int rh = readInt("Rect height: ");
+    double angle = readDouble("Rotation angle (deg): ");
+    std::string fill = readColor("Fill color: ");
+    std::string stroke = readColor("Stroke color: ");
 
-    Color bg = read_color("Background color:");
-    Image img(w, h, bg);
-    Canvas canvas(img);
+    if (rw <= 0 || rh <= 0) throw std::invalid_argument("Width and height must be positive");
 
-    int x0 = read_int("Point A x: ");
-    int y0 = read_int("Point A y: ");
-    int x1 = read_int("Point B x: ");
-    int y1 = read_int("Point B y: ");
+    double x = cx - rw / 2.0;
+    double y = cy - rh / 2.0;
 
-    int algo = read_int("Algorithm (1 - Wu [anti-aliased], 2 - Thick Bresenham): ");
-    if (algo != 1 && algo != 2)
-        throw std::invalid_argument("Algorithm must be 1 or 2");
-    canvas.set_antialiasing(algo == 1);
+    auto rect = std::make_unique<Rect>(x, y, rw, rh);
+    rect->setFill(fill);
+    rect->setStroke(stroke);
+    rect->setStrokeWidth(2.0);
 
-    Color line_color = read_color("Line color:");
-    int thickness = 1;
-    if (algo == 2) {
-        thickness = read_int("Thickness: ");
-        if (thickness < 1)
-            throw std::invalid_argument("Thickness must be >= 1");
-    }
+    std::ostringstream trans;
+    trans << "rotate(" << angle << ", " << cx << ", " << cy << ")";
+    rect->setTransform(trans.str());
 
-    LineSegment line(x0, y0, x1, y1, line_color, algo == 1, thickness);
-    line.draw(canvas);
-    std::cout << "[Success] Line drawn.\n";
+    SVGDocumentBuilder builder;
+    builder.setCanvas(w, h, "0 0 " + std::to_string(w) + " " + std::to_string(h));
+    builder.addElement(std::move(rect));
 
-    bool pgm = read_is_pgm();
-    std::string name = read_filename();
-    export_image(img, name, pgm);
-    std::cout << "[Info] Saved to " << name << "\n";
+    std::string filename = readString("Output filename: ");
+    builder.build(filename);
+    std::cout << "[Info] Saved to " << filename << "\n";
 }
 
-static void do_flood_fill() {
-    std::cout << "--- Flood Fill ---\n";
-    int w = read_int("Canvas width: ");
-    int h = read_int("Canvas height: ");
-    if (w <= 0 || h <= 0)
-        throw std::invalid_argument("Canvas size must be positive");
+void drawGroupMenu() {
+    std::cout << "--- Hierarchical Group ---\n";
+    int w = readInt("Canvas width: ");
+    int h = readInt("Canvas height: ");
+    int levels = readInt("Number of nesting levels (>= 2): ");
+    if (levels < 2) levels = 2;
 
-    Color bg = read_color("Background color:");
-    Image img(w, h, bg);
-    Canvas canvas(img);
+    SVGDocumentBuilder builder;
+    builder.setCanvas(w, h, "0 0 " + std::to_string(w) + " " + std::to_string(h));
 
-    Color border = read_color("Border color:");
-    int thickness = read_int("Border thickness: ");
-    if (thickness < 1)
-        throw std::invalid_argument("Thickness must be >= 1");
+    auto root = std::make_unique<Group>();
+    root->setTransform("translate(100, 100)");
 
-    int shape = read_int("Border shape (1 - rectangle, 2 - polygon): ");
-    if (shape == 1) {
-        int rw = read_int("Border rectangle width: ");
-        int rh = read_int("Border rectangle height: ");
-        Rectangle(w / 2.0f, h / 2.0f, rw, rh, border, border, thickness, false).draw(canvas);
-    } else if (shape == 2) {
-        int n = read_int("Vertex count (>= 3): ");
-        if (n < 3)
-            throw std::invalid_argument("Need at least 3 vertices");
-        std::vector<Point> pts;
-        for (int i = 0; i < n; ++i) {
-            int px = read_int("  vertex x: ");
-            int py = read_int("  vertex y: ");
-            pts.push_back(Point{px, py});
+    Group* current = root.get();
+    for (int i = 0; i < levels; ++i) {
+        auto circle = std::make_unique<Circle>(w / 2.0, h / 2.0, 50.0 - i * 10);
+        circle->setFill("none");
+        circle->setStroke("red");
+        circle->setStrokeWidth(3.0);
+        current->add(std::move(circle));
+
+        if (i < levels - 1) {
+            auto nextGroupPtr = std::make_unique<Group>();
+            std::ostringstream trans;
+            trans << "translate(20, 20) rotate(10)";
+            nextGroupPtr->setTransform(trans.str());
+            Group* rawNext = nextGroupPtr.get();
+            current->add(std::move(nextGroupPtr));
+            current = rawNext;
         }
-        Polygon(pts, border, thickness, false).draw(canvas);
-    } else {
-        throw std::invalid_argument("Shape must be 1 or 2");
     }
+    builder.addElement(std::move(root));
 
-    std::cout << "[Hint] Seed point must be inside the closed border.\n";
-    int sx = read_int("Seed point x: ");
-    int sy = read_int("Seed point y: ");
-    Color fill = read_color("Fill color:");
-    float eps = read_float("Epsilon (0..1.73, e.g. 0.1): ");
-
-    FloodFill(Point{sx, sy}, fill, eps).apply(canvas);
-    std::cout << "[Success] Area filled.\n";
-
-    bool pgm = read_is_pgm();
-    std::string name = read_filename();
-    export_image(img, name, pgm);
-    std::cout << "[Info] Saved to " << name << "\n";
+    std::string filename = readString("Output filename: ");
+    builder.build(filename);
+    std::cout << "[Info] Saved to " << filename << "\n";
 }
 
-static void do_variant1() {
-    std::cout << "--- Variant 1: Multi-point gradient + filters ---\n";
-    int w = read_int("Canvas width: ");
-    int h = read_int("Canvas height: ");
-    if (w <= 0 || h <= 0)
-        throw std::invalid_argument("Canvas size must be positive");
-    if (w < 2 || h < 2)
-        throw std::invalid_argument("Canvas too small for a gradient");
+void drawPathMenu() {
+    std::cout << "--- Bezier Path ---\n";
+    int w = readInt("Canvas width: ");
+    int h = readInt("Canvas height: ");
+    int x0 = readInt("Start x0: ");
+    int y0 = readInt("Start y0: ");
+    int x1 = readInt("Control x1: ");
+    int y1 = readInt("Control y1: ");
+    int x2 = readInt("Control x2: ");
+    int y2 = readInt("Control y2: ");
+    int x3 = readInt("End x3: ");
+    int y3 = readInt("End y3: ");
+    std::string fill = readColor("Fill color: ");
+    std::string stroke = readColor("Stroke color: ");
 
-    Image img(w, h, Color(0.0f, 0.0f, 0.0f));
-    Canvas canvas(img);
+    auto path = std::make_unique<Path>();
+    path->moveTo(x0, y0).cubicTo(x1, y1, x2, y2, x3, y3).closePath();
+    path->setFill(fill);
+    path->setStroke(stroke);
+    path->setStrokeWidth(2.0);
 
-    int k = read_int("Number of color stops (>= 2): ");
-    if (k < 2)
-        throw std::invalid_argument("Need at least 2 color stops");
-    if (k > 256)
-        throw std::invalid_argument("Too many color stops");
+    SVGDocumentBuilder builder;
+    builder.setCanvas(w, h, "0 0 " + std::to_string(w) + " " + std::to_string(h));
+    builder.addElement(std::move(path));
 
-    std::vector<Color> stops;
-    stops.reserve(static_cast<size_t>(k));
-    for (int i = 0; i < k; ++i) {
-        std::string title = "Stop " + std::to_string(i) + " color:";
-        stops.push_back(read_color(title));
-    }
-
-    std::cout << "Direction: 0=horizontal, 1=vertical, 2=diagonal, 3=radial\n";
-    int dir = read_int("Direction: ");
-
-    MultiGradient gradient(stops, dir);
-    gradient.draw(canvas);
-
-    std::cout << "Filter: 0=none, 1=sepia, 2=invert, 3=grayscale, 4=contrast\n";
-    int filter = read_int("Filter: ");
-    if (filter == 1)      ImageFilter::sepia(canvas);
-    else if (filter == 2) ImageFilter::invert(canvas);
-    else if (filter == 3) ImageFilter::grayscale(canvas);
-    else if (filter == 4) {
-        float factor = read_float("Contrast factor (e.g. 1.5): ");
-        ImageFilter::contrast(canvas, factor);
-    } else if (filter != 0) {
-        throw std::invalid_argument("Filter must be 0..4");
-    }
-    std::cout << "[Success] Gradient generated.\n";
-
-    bool pgm = read_is_pgm();
-    std::string name = read_filename();
-    export_image(img, name, pgm);
-    std::cout << "[Info] Saved to " << name << "\n";
+    std::string filename = readString("Output filename: ");
+    builder.build(filename);
+    std::cout << "[Info] Saved to " << filename << "\n";
 }
 
-// ---------- main loop ----------
+void drawVariant1Menu() {
+    std::cout << "--- Variant 1: Multi-layer Linear Gradient & Bezier ---\n";
+    int w = readInt("Canvas width: ");
+    int h = readInt("Canvas height: ");
+    std::string gradId = readString("Gradient ID: ");
+
+    int dir = readInt("Direction (1 - horizontal, 2 - vertical, 3 - diagonal): ");
+    std::string x1 = "0%", y1 = "0%", x2 = "100%", y2 = "0%";
+    if (dir == 1) { x2 = "100%"; y2 = "0%"; }
+    else if (dir == 2) { x2 = "0%"; y2 = "100%"; }
+    else { x2 = "100%"; y2 = "100%"; }
+
+    LinearGradient grad(gradId);
+    grad.setCoordinates(x1, y1, x2, y2);
+
+    int stopsCount = readInt("Number of stops (min 3): ");
+    if (stopsCount < 3) stopsCount = 3;
+    for (int i = 0; i < stopsCount; ++i) {
+        double offset = readDouble("Offset (0.0 - 1.0): ");
+        std::string color = readColor("Color: ");
+        grad.addStop(offset, color, 1.0);
+    }
+
+    double a = readDouble("Matrix a: ");
+    double b = readDouble("Matrix b: ");
+    double c = readDouble("Matrix c: ");
+    double d = readDouble("Matrix d: ");
+    double e = readDouble("Matrix e: ");
+    double f = readDouble("Matrix f: ");
+
+    SVGDocumentBuilder builder;
+    builder.setCanvas(w, h, "0 0 " + std::to_string(w) + " " + std::to_string(h));
+    builder.addGradient(grad);
+
+    auto group = std::make_unique<Group>();
+    std::ostringstream trans;
+    trans << "matrix(" << a << ", " << b << ", " << c << ", " << d << ", " << e << ", " << f << ")";
+    group->setTransform(trans.str());
+
+    auto path1 = std::make_unique<Path>();
+    path1->moveTo(100, 100).cubicTo(150, 50, 250, 50, 300, 100).cubicTo(350, 150, 250, 250, 100, 100).closePath();
+    path1->setFill("url(#" + gradId + ")");
+    path1->setStroke("#1E293B");
+    path1->setStrokeWidth(2.5);
+    group->add(std::move(path1));
+
+    auto path2 = std::make_unique<Path>();
+    path2->moveTo(150, 150).quadTo(200, 80, 250, 150).quadTo(200, 220, 150, 150).closePath();
+    path2->setFill("url(#" + gradId + ")");
+    path2->setStroke("#334155");
+    path2->setStrokeWidth(1.5);
+    path2->setOpacity(0.85);
+    group->add(std::move(path2));
+
+    auto path3 = std::make_unique<Path>();
+    path3->moveTo(400, 200).cubicTo(450, 100, 550, 100, 600, 200).cubicTo(550, 300, 450, 300, 400, 200).closePath();
+    path3->setFill("url(#" + gradId + ")");
+    path3->setStroke("#1E293B");
+    path3->setStrokeWidth(2.0);
+    group->add(std::move(path3));
+
+    builder.addElement(std::move(group));
+
+    std::string filename = readString("Output filename: ");
+    builder.build(filename);
+    std::cout << "[Info] Saved to " << filename << "\n";
+}
 
 int main() {
-    std::cout << "=== Netpbm Graphics Generator (C++17 Engine) ===\n";
+    std::cout << "=== SVG Vector Graphics Generator (C++17) ===\n";
     while (true) {
-        std::cout << "\n";
-        std::cout << "1. Rectangle and nested squares\n";
-        std::cout << "2. Line: Wu (anti-aliased) / Thick Bresenham\n";
-        std::cout << "3. Flood Fill (rectangle / polygon)\n";
-        std::cout << "4. Variant 1: Multi-point gradient + filters\n";
+        std::cout << "\n1. Transformed Rectangle (Rect)\n";
+        std::cout << "2. Hierarchical Group (Composite)\n";
+        std::cout << "3. Bezier Path (Path)\n";
+        std::cout << "4. Variant 1: Multi-layer Linear Gradient & Bezier\n";
         std::cout << "0. Exit\n";
 
+        int choice = readInt("Choose menu item: ");
+        if (choice == 0) break;
         try {
-            int choice = read_int("Choose menu item: ");
-            if (choice == 0) {
-                std::cout << "Exiting...\n";
-                break;
-            }
-            switch (choice) {
-                case 1: do_rectangle();  break;
-                case 2: do_line();       break;
-                case 3: do_flood_fill(); break;
-                case 4: do_variant1();   break;
-                default:
-                    std::cout << "[Error] Unknown menu item.\n";
-            }
-        }
-        catch (const std::exception& e) {
+            if (choice == 1) drawRectMenu();
+            else if (choice == 2) drawGroupMenu();
+            else if (choice == 3) drawPathMenu();
+            else if (choice == 4) drawVariant1Menu();
+            else std::cout << "[Error] Unknown menu item.\n";
+        } catch (const std::exception& e) {
             std::cout << "[Error] " << e.what() << "\n";
-            if (std::cin.eof()) {
-                std::cout << "End of input detected. Exiting.\n";
-                break;
-            }
         }
     }
-    std::cout << "Program finished.\n";
     return 0;
 }

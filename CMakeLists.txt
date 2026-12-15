@@ -1,22 +1,14 @@
 cmake_minimum_required(VERSION 3.15)
-project(lab1_netpbm CXX)
+project(lab2_svg CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_executable(lab1_netpbm
-    main.cpp
-    Image.cpp
-    Exporter.cpp
-    Shapes.cpp
-    FloodFill.cpp
-    Variant1.cpp
-)
+add_executable(lab2_svg main.cpp)
 
 if (MSVC)
-    target_compile_options(lab1_netpbm PRIVATE /W4 /WX)
+    target_compile_options(lab2_svg PRIVATE /W4)
 else()
-    target_compile_options(lab1_netpbm PRIVATE -Wall -Wextra -Werror -pedantic)
+    target_compile_options(lab2_svg PRIVATE -Wall -Wextra -Wpedantic)
 endif()
-

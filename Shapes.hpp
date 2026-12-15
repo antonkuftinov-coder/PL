@@ -1,66 +1,58 @@
 #pragma once
+#include "SVGElement.hpp"
+#include <sstream>
 
-#include "IShape.hpp"
-#include "Color.hpp"
-#include "Point.hpp"
-#include <vector>
-
-class Canvas;
-
-// Task 1: Rectangle
-class Rectangle : public IShape {
-public:
-    Rectangle(float cx, float cy, int w, int h,
-              Color outline, Color fill, int thickness, bool filled);
-    void draw(Canvas& canvas) const override;
-
+class Rect : public SVGElement {
 private:
-    float cx_, cy_;
-    int w_, h_;
-    Color outline_, fill_;
-    int thickness_;
-    bool filled_;
+    double x, y, w, h, rx, ry;
+public:
+    Rect(double x, double y, double w, double h, double rx = 0, double ry = 0)
+        : x(x), y(y), w(w), h(h), rx(rx), ry(ry) {}
+
+    std::string render(size_t indent = 0) const override {
+        std::ostringstream oss;
+        oss << indentStr(indent) << "<rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h << "\"";
+        if (rx > 0 || ry > 0) oss << " rx=\"" << rx << "\" ry=\"" << ry << "\"";
+        oss << attrs() << "/>\n";
+        return oss.str();
+    }
 };
 
-// Task 1: Nested squares with color interpolation
-class NestedSquares : public IShape {
-public:
-    NestedSquares(float cx, float cy, int size, int count, int step,
-                  Color start, Color end, int thickness);
-    void draw(Canvas& canvas) const override;
-
+class Circle : public SVGElement {
 private:
-    float cx_, cy_;
-    int size_, count_, step_;
-    Color start_, end_;
-    int thickness_;
+    double cx, cy, r;
+public:
+    Circle(double cx, double cy, double r) : cx(cx), cy(cy), r(r) {}
+
+    std::string render(size_t indent = 0) const override {
+        std::ostringstream oss;
+        oss << indentStr(indent) << "<circle cx=\"" << cx << "\" cy=\"" << cy << "\" r=\"" << r << "\"" << attrs() << "/>\n";
+        return oss.str();
+    }
 };
 
-// Task 2: Line with Wu or thick Bresenham
-class LineSegment : public IShape {
-public:
-    LineSegment(int x0, int y0, int x1, int y1,
-                Color color, bool use_wu, int thickness = 1);
-    void draw(Canvas& canvas) const override;
-    void draw_wu(Canvas& canvas) const;
-    void draw_thick_bresenham(Canvas& canvas) const;
-
+class Path : public SVGElement {
 private:
-    int x0_, y0_, x1_, y1_;
-    Color color_;
-    bool use_wu_;
-    int thickness_;
-};
-
-// Task 3: Closed polygon built from line segments
-class Polygon : public IShape {
+    std::string d;
 public:
-    Polygon(std::vector<Point> points, Color outline, int thickness, bool use_wu);
-    void draw(Canvas& canvas) const override;
+    Path() = default;
 
-private:
-    std::vector<Point> pts_;
-    Color outline_;
-    int thickness_;
-    bool use_wu_;
+    Path& moveTo(double x, double y) { d += " M " + std::to_string(x) + " " + std::to_string(y); return *this; }
+    Path& lineTo(double x, double y) { d += " L " + std::to_string(x) + " " + std::to_string(y); return *this; }
+    Path& cubicTo(double x1, double y1, double x2, double y2, double x3, double y3) {
+        d += " C " + std::to_string(x1) + " " + std::to_string(y1) + ", "
+             + std::to_string(x2) + " " + std::to_string(y2) + ", "
+             + std::to_string(x3) + " " + std::to_string(y3); return *this;
+    }
+    Path& quadTo(double x1, double y1, double x2, double y2) {
+        d += " Q " + std::to_string(x1) + " " + std::to_string(y1) + ", "
+             + std::to_string(x2) + " " + std::to_string(y2); return *this;
+    }
+    Path& closePath() { d += " Z"; return *this; }
+
+    std::string render(size_t indent = 0) const override {
+        std::ostringstream oss;
+        oss << indentStr(indent) << "<path d=\"" << (d.empty() ? "" : d.substr(1)) << "\"" << attrs() << "/>\n";
+        return oss.str();
+    }
 };
